@@ -270,28 +270,11 @@ class ExcelLoader:
                         df.at[idx, 'Tutorials_Per_Week'] = 0
                         df.at[idx, 'Labs_Per_Week'] = 0
                     else:
-                        # CHANGED: Assign default LTPSC based on credits instead of excluding
-                        print(f"INFO: Missing LTPSC for {course_code or course_name}; assigning defaults based on {credits} credits")
-                        if credits >= 4:
-                            # High credit course - assume 3 lectures + 1 lab
-                            df.at[idx, 'Lectures_Per_Week'] = 3
-                            df.at[idx, 'Tutorials_Per_Week'] = 0
-                            df.at[idx, 'Labs_Per_Week'] = 1
-                        elif credits >= 3:
-                            # Standard course - 3 lectures
-                            df.at[idx, 'Lectures_Per_Week'] = 3
-                            df.at[idx, 'Tutorials_Per_Week'] = 0
-                            df.at[idx, 'Labs_Per_Week'] = 0
-                        elif credits >= 2:
-                            # 2 credit course - 2 lectures
-                            df.at[idx, 'Lectures_Per_Week'] = 2
-                            df.at[idx, 'Tutorials_Per_Week'] = 0
-                            df.at[idx, 'Labs_Per_Week'] = 0
-                        else:
-                            # Low credit - 1 lecture
-                            df.at[idx, 'Lectures_Per_Week'] = 1
-                            df.at[idx, 'Tutorials_Per_Week'] = 0
-                            df.at[idx, 'Labs_Per_Week'] = 0
+                        raise ValueError(
+                            f"LTPSC VALIDATION FAILED: Empty or missing LTPSC for "
+                            f"course '{course_code}' (row {idx}). "
+                            f"Please provide a valid L-T-P-S-C string in the input Excel."
+                        )
                     continue
                 
                 parts = str(ltpsc_val).split('-')
@@ -301,11 +284,11 @@ class ExcelLoader:
                         df.at[idx, 'Tutorials_Per_Week'] = 0
                         df.at[idx, 'Labs_Per_Week'] = 0
                     else:
-                        # CHANGED: Assign defaults instead of excluding
-                        print(f"INFO: Malformed LTPSC '{ltpsc_val}' for {course_code or course_name}; using defaults")
-                        df.at[idx, 'Lectures_Per_Week'] = 3 if credits >= 3 else 2
-                        df.at[idx, 'Tutorials_Per_Week'] = 0
-                        df.at[idx, 'Labs_Per_Week'] = 0
+                        raise ValueError(
+                            f"LTPSC VALIDATION FAILED: Malformed LTPSC '{ltpsc_val}' for "
+                            f"course '{course_code}' (row {idx}). "
+                            f"Expected at least 3 hyphen-separated values (L-T-P), got {len(parts)}."
+                        )
                     continue
                 
                 # parse numeric L-T-P (ignore S,C columns)
@@ -315,25 +298,26 @@ class ExcelLoader:
                     l = int(float(parts[0]))
                     t = int(float(parts[1]))
                     p = int(float(parts[2]))  # p is lab hours per week
-                    df.at[idx, 'Lectures_Per_Week'] = l
-                    df.at[idx, 'Tutorials_Per_Week'] = t
-                    # Convert lab hours to lab sessions (each lab session is 2 hours)
-                    # If p=2 hours, that means 1 lab session per week
-                    # If p=4 hours, that means 2 lab sessions per week
-                    lab_hours_per_session = 2  # Each lab session is 2 hours
-                    lab_sessions = round(p / lab_hours_per_session) if p > 0 else 0
-                    df.at[idx, 'Labs_Per_Week'] = int(lab_sessions)
-                except Exception:
+                except (ValueError, TypeError) as e:
                     if is_minor:
                         df.at[idx, 'Lectures_Per_Week'] = 0
                         df.at[idx, 'Tutorials_Per_Week'] = 0
                         df.at[idx, 'Labs_Per_Week'] = 0
-                    else:
-                        # CHANGED: Assign defaults instead of excluding
-                        print(f"INFO: Non-numeric LTPSC '{ltpsc_val}' for {course_code or course_name}; using defaults")
-                        df.at[idx, 'Lectures_Per_Week'] = 3 if credits >= 3 else 2
-                        df.at[idx, 'Tutorials_Per_Week'] = 0
-                        df.at[idx, 'Labs_Per_Week'] = 0
+                        continue
+                    raise ValueError(
+                        f"LTPSC VALIDATION FAILED: Non-numeric values in LTPSC '{ltpsc_val}' for "
+                        f"course '{course_code}' (row {idx}). "
+                        f"Each L, T, P value must be a number. Parse error: {e}"
+                    )
+                
+                df.at[idx, 'Lectures_Per_Week'] = l
+                df.at[idx, 'Tutorials_Per_Week'] = t
+                # Convert lab hours to lab sessions (each lab session is 2 hours)
+                # If p=2 hours, that means 1 lab session per week
+                # If p=4 hours, that means 2 lab sessions per week
+                lab_hours_per_session = 2  # Each lab session is 2 hours
+                lab_sessions = round(p / lab_hours_per_session) if p > 0 else 0
+                df.at[idx, 'Labs_Per_Week'] = int(lab_sessions)
             
             print(f"LTPSC parsing completed: {len(df)} courses retained")
             return df.reset_index(drop=True)

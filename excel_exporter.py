@@ -62,11 +62,14 @@ class ExcelExporter:
         ):
             return
 
-        # collect used courses
+        # collect used courses safely parsing matrix text including parallel chunks
         used = set()
         for v in df.values.flatten():
             if v and v not in ["-", "Free"] and not str(v).upper().startswith("LUNCH"):
-                used.add(str(v).split()[0])
+                for parallel_part in str(v).split("\n---\n"):
+                    clean_code = parallel_part.split()[0].split('(')[0].strip()
+                    if clean_code:
+                        used.add(clean_code)
 
         if not used:
             return
@@ -74,18 +77,11 @@ class ExcelExporter:
         # FIX 1: semester type
         course_df["Semester"] = pd.to_numeric(course_df["Semester"], errors="coerce")
 
-        # FIX 2: base department match (CSE-A → CSE)
-        base_dept = dept.split("-")[0]
-
+        # FIX 2: Relaxed department match to prevent cross-dept (ALL/COMBINED/MINOR) courses and HSS mappings from erroneously hiding
         mapping = course_df[
             (course_df["Semester"] == semester)
-            & (
-                course_df["Department"]
-                .astype(str)
-                .str.contains(rf"\b{base_dept}\b", na=False, regex=True)
-            )
             & (course_df["Course Code"].isin(used))
-        ][["Course Code", "Course Name", "Instructor"]].drop_duplicates()
+        ][["Course Code", "Course Name", "Instructor"]].drop_duplicates(subset=["Course Code"])
 
         if mapping.empty:
             return
@@ -216,24 +212,77 @@ class ExcelExporter:
         day_i = 0
         slot_i = 0
 
+        # Output tracking for course room allocations
+        course_room_allocations = {}  # mapping: course_code -> assigned_room_string
+
         for basket in basket_list:
             placed = 0
             attempts = 0
-
+            
+            # Temporary storage to see if we can find enough consistent rooms across 2 blocks
+            candidate_blocks = []
+            
             while placed < 2 and attempts < 1000:
                 day = DAYS[day_i % len(DAYS)]
                 if slot_i + 1 < len(slots):
                     s1, s2 = slots[slot_i], slots[slot_i + 1]
                     if timetable.loc[day, s1] == "-" and timetable.loc[day, s2] == "-":
-                        timetable.loc[day, s1] = basket
-                        timetable.loc[day, s2] = basket
-                        placed += 1
+                        # Check global room availability
+                        free_rooms_here = []
+                        for rm, cap in getattr(self.schedule_gen, "nonlab_rooms", []):
+                            is_free = True
+                            for sl in [s1, s2]:
+                                for ex_sem in [1, 3, 5, 7]:
+                                    k = (f"sem_{ex_sem}", day, sl)
+                                    if k in self.schedule_gen.room_occupancy and rm in self.schedule_gen.room_occupancy[k]:
+                                        is_free = False
+                                        break
+                                if not is_free:
+                                    break
+                            if is_free:
+                                free_rooms_here.append(rm)
+                        
+                        if len(free_rooms_here) >= len(basket_courses[basket]):
+                            candidate_blocks.append((day, s1, s2, set(free_rooms_here)))
+                            placed += 1
+                            
+                            # If we found 2 blocks, test intersection
+                            if placed == 2:
+                                intersection = candidate_blocks[0][3].intersection(candidate_blocks[1][3])
+                                if len(intersection) >= len(basket_courses[basket]):
+                                    # Perfect! We have enough stable rooms for both blocks
+                                    pass
+                                else:
+                                    # Reject the second block and try another
+                                    candidate_blocks.pop()
+                                    placed -= 1
+                                    
                 slot_i = (slot_i + 2) % len(slots)
                 day_i += 1
                 attempts += 1
 
-            if placed < 2:
-                print(f"WARNING: Basket {basket} placed only {placed} times")
+            if len(candidate_blocks) < 2:
+                print(f"WARNING: Basket {basket} could not systematically place without collisions.")
+
+            # Assign and Lock globally
+            assigned_rms = []
+            if len(candidate_blocks) > 0:
+                valid_rooms = list(candidate_blocks[0][3])
+                if len(candidate_blocks) == 2:
+                    valid_rooms = list(candidate_blocks[0][3].intersection(candidate_blocks[1][3]))
+
+                for i, c_dict in enumerate(basket_courses[basket]):
+                    code = c_dict["Course Code"]
+                    chosen_room = valid_rooms[i % len(valid_rooms)]
+                    assigned_rms.append(chosen_room)
+                    course_room_allocations[code] = chosen_room
+                    
+                    # Lock it into ScheduleGenerator
+                    for block in candidate_blocks:
+                        b_day, b_s1, b_s2, _ = block
+                        timetable.loc[b_day, b_s1] = basket
+                        timetable.loc[b_day, b_s2] = basket
+                        self.schedule_gen._assign_room(b_day, b_s1, code, "ALL", "Sem7", 7, False, False, 0, [b_s1, b_s2])
 
         # -------- Write Excel --------
         with pd.ExcelWriter(path, engine="openpyxl") as w:
@@ -247,21 +296,16 @@ class ExcelExporter:
 
             # Basket Assignments
             rows = []
-            rooms = [r[0] for r in getattr(self.schedule_gen, "nonlab_rooms", [])]
-            room_i = 0
-
             for basket, courses in basket_courses.items():
                 for course in courses:
-                    room = rooms[room_i] if room_i < len(rooms) else ""
-                    room_i += 1
-
+                    allocated = course_room_allocations.get(course["Course Code"], "UNASSIGNED")
                     rows.append(
                         {
                             "Basket Code": basket,
                             "Course Code": course["Course Code"],
                             "Course Name": course["Course Name"],
                             "Instructor": course["Instructor"],
-                            "Classroom Allocated": room,
+                            "Classroom Allocated": allocated,
                         }
                     )
 

@@ -5,8 +5,8 @@ import os
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-INPUT_DIR_PATH = "/home/raman-kumar/Desktop/program/Python/project/generator/inputs" 
-OUTPUT_DIR_PATH ="/home/raman-kumar/Desktop/program/Python/project/generator/output" 
+INPUT_DIR_PATH = "inputs" 
+OUTPUT_DIR_PATH ="outputs" 
 
 # Use direct path if provided, otherwise use relative path
 if INPUT_DIR_PATH:
@@ -36,7 +36,7 @@ OPTIONAL_FILES = [
 DEPARTMENTS = ['CSE-A', 'CSE-B', 'DSAI', 'ECE']
 
 # Target semesters
-TARGET_SEMESTERS = [1, 3, 5]
+TARGET_SEMESTERS = [1, 3, 5,]
 # Session types
 PRE_MID = 'Pre-Mid'
 POST_MID = 'Post-Mid'
